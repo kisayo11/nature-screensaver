@@ -1927,7 +1927,13 @@ function formatDirectDownloadUrl(rawUrl) {
 
 function getStoredInstallerUrl() {
   const stored = localStorage.getItem(INSTALLER_URL_KEY);
-  if (!stored || stored === LEGACY_GDRIVE_DEFAULT) {
+  if (
+    !stored ||
+    stored === LEGACY_GDRIVE_DEFAULT ||
+    stored.includes("drive.google.com") ||
+    stored.includes("drive.usercontent.google.com")
+  ) {
+    if (stored) localStorage.removeItem(INSTALLER_URL_KEY);
     return DEFAULT_INSTALLER_URL;
   }
   return stored;
