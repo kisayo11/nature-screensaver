@@ -1,0 +1,23 @@
+{
+  "appVersion": "2.0.0",
+  "appDownloadUrl": "",
+  "appSha256": "",
+  "inventoryWebhookUrl": "https://script.google.com/macros/s/AKfycbyJaaEdMNSQJ1ISQl1Wq4aF7I63eiLNh-C16yeqnxxUbDnYbvYeP-plENdqdO2UTtKv/exec",
+  "inventoryApiKey": "",
+  "inventoryIntervalHours": 24,
+  "softwareKeywords": [
+    "Chrome",
+    "Hancom",
+    "한글",
+    "Microsoft 365",
+    "Microsoft Office",
+    "Excel",
+    "TeamViewer",
+    "AnyDesk",
+    "RemoteView",
+    "V3",
+    "ALYac",
+    "EMR",
+    "PACS"
+  ]
+}

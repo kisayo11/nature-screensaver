@@ -11,6 +11,8 @@ namespace NatureScreensaver;
 
 internal static class Program
 {
+    public const string AppVersion = "2.0.0";
+
     [STAThread]
     private static void Main(string[] args)
     {
@@ -18,12 +20,28 @@ internal static class Program
         Directory.CreateDirectory(baseDir);
         try 
         { 
-            File.AppendAllText(Path.Combine(baseDir, "sync.log"), $"[{DateTime.Now}] Main started. Mode: {(args.Length > 0 ? args[0] : "none")} (Args: {string.Join(" ", args)})\n"); 
+            File.AppendAllText(Path.Combine(baseDir, "sync.log"), $"[{DateTime.Now}] Main started. v{AppVersion} Mode: {(args.Length > 0 ? args[0] : "none")} (Args: {string.Join(" ", args)})\n"); 
         } 
         catch {}
 
         ApplicationConfiguration.Initialize();
         var mode = args.Length > 0 ? args[0].ToLowerInvariant() : "/s";
+
+        // 인벤토리 수집 자가 테스트 (/inventory-test)
+        if (mode == "/inventory-test")
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            var payload = SystemInventoryCollector.CollectAsync(http, AppVersion, "test", "").GetAwaiter().GetResult();
+            var outPath = Path.Combine(baseDir, "inventory-test.json");
+            var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            });
+            File.WriteAllText(outPath, json);
+            Console.WriteLine(outPath);
+            return;
+        }
         
         // 설정 창 또는 정보 표시 (/c)
         if (mode.StartsWith("/c"))
@@ -84,6 +102,7 @@ public sealed class ScreensaverForm : Form
     private List<SlideItem> _slideItems = [];
     private int _index = -1;
     private Point _startMouse;
+    private string _lastSyncError = "";
 
     // 크로스페이드(Cross-Fade) 전환용 이미지 및 알파 값
     private Image? _currentImage;
@@ -379,15 +398,87 @@ public sealed class ScreensaverForm : Form
                     ShowNext();
                 }
 
-                // 백그라운드 하트비트 전송 (원내 PC 관제용 핑)
+                // 백그라운드 하트비트 + 24시간 주기 어드밴스드 인벤토리 + 자동 업데이트 체크
+                _lastSyncError = "";
                 _ = SendHeartbeatAsync(settings.ConfigUrl, remote?.Version ?? _config.Version);
+                _ = RunMaintenanceTasksAsync(settings.ConfigUrl, remote?.Version ?? _config.Version, logPath);
             }
         }
         catch (Exception ex)
         {
+            _lastSyncError = ex.Message;
             await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] SYNC ERROR: {ex}\n");
             RefreshImageList();
             if (_currentImage == null) ShowNext();
+        }
+    }
+
+    private async Task RunMaintenanceTasksAsync(string configUrl, string slideVersion, string logPath)
+    {
+        try
+        {
+            var uri = new Uri(configUrl);
+            var manifestUrl = $"{uri.Scheme}://{uri.Authority}/client-manifest.json?_cb={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd($"NatureScreensaver/{Program.AppVersion}");
+
+            using var resp = await http.GetAsync(manifestUrl);
+            if (!resp.IsSuccessStatusCode) return;
+
+            var serverTimeUtc = resp.Headers.Date;
+            var manifest = await resp.Content.ReadFromJsonAsync<ClientManifest>();
+            if (manifest == null) return;
+
+            // 1. 24시간 주기(또는 IP/버전 변경 시) 어드밴스드 PC 현황 -> 구글 시트 전송
+            await RunInventoryIfDueAsync(http, manifest, slideVersion, serverTimeUtc, logPath);
+
+            // 2. 새 앱 버전이 있으면 SHA-256 검증 후 백그라운드 자동 업데이트 스테이징
+            await ClientUpdater.TryStageUpdateAsync(http, manifest, Program.AppVersion, _baseDir, logPath);
+        }
+        catch
+        {
+            // 관제/업데이트 실패 시 화면보호기 동작에 일체 지장 없음
+        }
+    }
+
+    private async Task RunInventoryIfDueAsync(HttpClient http, ClientManifest manifest, string slideVersion, DateTimeOffset? serverTimeUtc, string logPath)
+    {
+        if (string.IsNullOrWhiteSpace(manifest.InventoryWebhookUrl)) return;
+
+        var statePath = Path.Combine(_baseDir, "inventory-state.json");
+        var state = File.Exists(statePath) ? (await ReadJson<InventoryState>(statePath) ?? new InventoryState()) : new InventoryState();
+
+        var intervalHours = Math.Max(1, manifest.InventoryIntervalHours);
+        var currentIp = SystemInventoryCollector.GetPrimaryInternalIp();
+        var dueByTime = (DateTimeOffset.UtcNow - state.LastSentUtc) >= TimeSpan.FromHours(intervalHours);
+        var changed = !string.Equals(state.LastInternalIp, currentIp, StringComparison.OrdinalIgnoreCase)
+                   || !string.Equals(state.LastAppVersion, Program.AppVersion, StringComparison.OrdinalIgnoreCase);
+
+        if (!dueByTime && !changed) return;
+
+        // 60대 동시 보고 충돌 방지를 위한 짧은 랜덤 지연
+        if (dueByTime && !changed)
+        {
+            await Task.Delay(Random.Shared.Next(1000, 15000));
+        }
+
+        var payload = await SystemInventoryCollector.CollectAsync(
+            http,
+            Program.AppVersion,
+            slideVersion,
+            _lastSyncError,
+            manifest.SoftwareKeywords,
+            serverTimeUtc,
+            manifest.InventoryApiKey);
+
+        using var postResp = await http.PostAsJsonAsync(manifest.InventoryWebhookUrl, payload);
+        if (postResp.IsSuccessStatusCode)
+        {
+            state.LastSentUtc = DateTimeOffset.UtcNow;
+            state.LastInternalIp = payload.InternalIp;
+            state.LastAppVersion = Program.AppVersion;
+            await WriteJson(statePath, state);
+            await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] Inventory reported to Google Sheet.\n");
         }
     }
 

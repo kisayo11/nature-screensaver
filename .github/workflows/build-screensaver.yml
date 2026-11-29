@@ -14,6 +14,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write
 
     steps:
     - name: Checkout repository
@@ -29,6 +31,9 @@ jobs:
         dotnet publish client\NatureScreensaver.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
         $out = "client\bin\Release\net8.0-windows\win-x64\publish"
         Copy-Item "$out\NatureScreensaver.exe" "$out\NatureScreensaver.scr" -Force
+        & "$out\NatureScreensaver.exe" /inventory-test
+        $hash = (Get-FileHash "$out\NatureScreensaver.exe" -Algorithm SHA256).Hash
+        Write-Host "NatureScreensaver.exe SHA-256: $hash"
 
     - name: Setup Inno Setup
       run: |
@@ -44,3 +49,22 @@ jobs:
         name: NatureScreensaverSetup
         path: installer\Output\NatureScreensaverSetup.exe
         if-no-files-found: error
+
+    - name: Publish GitHub Release (latest)
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        $verLine = Select-String -Path "installer\NatureScreensaver.iss" -Pattern '#define AppVersion "([^"]+)"'
+        $ver = $verLine.Matches[0].Groups[1].Value
+        $tag = "v$ver"
+        $exe = "client\bin\Release\net8.0-windows\win-x64\publish\NatureScreensaver.exe"
+        $setup = "installer\Output\NatureScreensaverSetup.exe"
+        $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+        $notes = "Nature Screensaver $tag`n`nNatureScreensaver.exe SHA-256: ``$hash``"
+        gh release view $tag *> $null
+        if ($LASTEXITCODE -eq 0) {
+          gh release upload $tag $setup $exe --clobber
+          gh release edit $tag --notes $notes --latest
+        } else {
+          gh release create $tag $setup $exe --title "Nature Screensaver $tag" --notes $notes --latest
+        }
