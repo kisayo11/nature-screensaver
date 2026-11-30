@@ -11,7 +11,7 @@ namespace NatureScreensaver;
 
 internal static class Program
 {
-    public const string AppVersion = "2.1.0";
+    public const string AppVersion = "2.1.1";
 
     [STAThread]
     private static void Main(string[] args)
@@ -289,65 +289,72 @@ public sealed class ScreensaverForm : Form
 
     private void DrawModernOverlayBar(Graphics g)
     {
-        int barHeight = 44;
+        int barHeight = 56;
         var barRect = new Rectangle(0, Height - barHeight, Width, barHeight);
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
-        // 반투명 다크 글래스 바
-        using (var barBrush = new SolidBrush(Color.FromArgb(170, 10, 15, 20)))
+        // 반투명 다크 글래스 바 (가독성 강화)
+        using (var barBrush = new SolidBrush(Color.FromArgb(205, 10, 15, 20)))
         {
             g.FillRectangle(barBrush, barRect);
         }
-        using (var borderPen = new Pen(Color.FromArgb(40, 255, 255, 255), 1))
+        using (var borderPen = new Pen(Color.FromArgb(55, 255, 255, 255), 1))
         {
             g.DrawLine(borderPen, 0, Height - barHeight, Width, Height - barHeight);
         }
 
-        using var fontTime = new Font("Malgun Gothic", 10.5f, FontStyle.Bold);
-        using var fontNotice = new Font("Malgun Gothic", 11.5f, FontStyle.Bold);
-        using var fontDDay = new Font("Malgun Gothic", 10.5f, FontStyle.Bold);
+        using var fontDate = new Font("Malgun Gothic", 15f, FontStyle.Bold);
+        using var fontTime = new Font("Malgun Gothic", 17.5f, FontStyle.Bold);
+        using var fontDDay = new Font("Malgun Gothic", 11f, FontStyle.Bold);
         using var textBrush = new SolidBrush(Color.White);
-        using var subBrush = new SolidBrush(Color.FromArgb(200, 220, 230));
+        using var dateBrush = new SolidBrush(Color.FromArgb(225, 240, 255));
+        using var sepBrush = new SolidBrush(Color.FromArgb(120, 255, 255, 255));
 
-        // 1. 좌측: 실시간 시계 & 날짜
-        var now = DateTime.Now;
-        var timeStr = now.ToString("yyyy.MM.dd (ddd)  HH:mm:ss");
-        g.DrawString(timeStr, fontTime, subBrush, 24, Height - barHeight + 12);
-
-        // 2. 우측: D-Day 배지 (설정된 경우)
-        int rightOffset = Width - 24;
+        // 1. 우측: D-Day 배지 (설정된 경우)
+        int rightLimit = Width - 24;
         if (!string.IsNullOrWhiteSpace(_config.DDayDate) && DateTime.TryParse(_config.DDayDate, out var targetDate))
         {
             var days = (targetDate.Date - DateTime.Today).Days;
             var ddayText = days == 0 ? "D-Day" : (days > 0 ? $"D-{days}" : $"D+{Math.Abs(days)}");
-            var fullBadgeText = string.IsNullOrWhiteSpace(_config.DDayTitle) 
-                ? $"🌿 {ddayText}" 
+            var fullBadgeText = string.IsNullOrWhiteSpace(_config.DDayTitle)
+                ? $"🌿 {ddayText}"
                 : $"🌿 {_config.DDayTitle}  {ddayText}";
 
             var badgeSize = g.MeasureString(fullBadgeText, fontDDay);
             int badgeW = (int)badgeSize.Width + 24;
-            int badgeH = 28;
-            int badgeX = rightOffset - badgeW;
+            int badgeH = 32;
+            int badgeX = rightLimit - badgeW;
             int badgeY = Height - barHeight + (barHeight - badgeH) / 2;
 
-            using (var badgeBg = new SolidBrush(Color.FromArgb(220, 16, 185, 129))) // 에메랄드 테마
+            using (var badgeBg = new SolidBrush(Color.FromArgb(220, 16, 185, 129)))
             {
                 g.FillRoundedRectangle(badgeBg, new Rectangle(badgeX, badgeY, badgeW, badgeH), 6);
             }
-            g.DrawString(fullBadgeText, fontDDay, textBrush, badgeX + 12, badgeY + 4);
-            rightOffset = badgeX - 20;
+            g.DrawString(fullBadgeText, fontDDay, textBrush, badgeX + 12, badgeY + 5);
+            rightLimit = badgeX - 24;
         }
 
-        // 3. 중앙: 공지 문구
-        var noticeText = !string.IsNullOrWhiteSpace(_config.Notice) 
-            ? _config.Notice 
-            : "네이처 요양병원 의료기관 인증평가 대비 원내 공지";
+        // 2. 날짜·요일 + 실시간 시계 (공지 문구 제거, 크고 선명하게 표시)
+        var now = DateTime.Now;
+        var dateStr = now.ToString("yyyy년 M월 d일 (ddd)");
+        var sepStr = "  |  ";
+        var clockStr = now.ToString("HH:mm:ss");
 
-        var noticeSize = g.MeasureString(noticeText, fontNotice);
-        float noticeX = (Width - noticeSize.Width) / 2;
-        if (noticeX > 220 && noticeX + noticeSize.Width < rightOffset)
-        {
-            g.DrawString(noticeText, fontNotice, textBrush, noticeX, Height - barHeight + 11);
-        }
+        var dateSize = g.MeasureString(dateStr, fontDate);
+        var sepSize = g.MeasureString(sepStr, fontDate);
+        var clockSize = g.MeasureString(clockStr, fontTime);
+        float totalW = dateSize.Width + sepSize.Width + clockSize.Width;
+
+        float startX = (Width - totalW) / 2;
+        if (startX + totalW > rightLimit) startX = 28;
+        if (startX < 28) startX = 28;
+
+        float dateY = Height - barHeight + (barHeight - dateSize.Height) / 2;
+        float clockY = Height - barHeight + (barHeight - clockSize.Height) / 2;
+
+        g.DrawString(dateStr, fontDate, dateBrush, startX, dateY);
+        g.DrawString(sepStr, fontDate, sepBrush, startX + dateSize.Width, dateY);
+        g.DrawString(clockStr, fontTime, textBrush, startX + dateSize.Width + sepSize.Width, clockY);
     }
 
     private async Task SyncAndStart(bool startTimers = true)
