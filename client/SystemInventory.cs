@@ -552,23 +552,107 @@ public static class SystemInventoryCollector
             .Select((s, i) => $"{(s.Primary ? "주" : $"보조{i}")}:{s.Bounds.Width}x{s.Bounds.Height}")
             .ToList();
 
-        var edidNames = new List<string>();
+        var sizeByInstance = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            foreach (var mo in QueryWmi("SELECT UserFriendlyName FROM WmiMonitorID", @"root\wmi"))
+            foreach (var mo in QueryWmi("SELECT InstanceName, MaxHorizontalImageSize, MaxVerticalImageSize FROM WmiMonitorBasicDisplayParams", @"root\wmi"))
             {
-                if (mo["UserFriendlyName"] is ushort[] chars)
+                var inst = NormalizeMonitorInstance(mo["InstanceName"]?.ToString());
+                var wCm = Convert.ToDouble(mo["MaxHorizontalImageSize"] ?? 0);
+                var hCm = Convert.ToDouble(mo["MaxVerticalImageSize"] ?? 0);
+                if (!string.IsNullOrEmpty(inst) && wCm > 0 && hCm > 0)
                 {
-                    var name = new string(chars.Where(c => c != 0).Select(c => (char)c).ToArray()).Trim();
-                    if (!string.IsNullOrEmpty(name)) edidNames.Add(name);
+                    var inches = Math.Round(Math.Sqrt(wCm * wCm + hCm * hCm) / 2.54);
+                    if (inches is >= 10 and <= 90) sizeByInstance[inst] = $"{inches:0}\"";
                 }
             }
         }
         catch { }
 
+        var connByInstance = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var mo in QueryWmi("SELECT InstanceName, VideoOutputTechnology FROM WmiMonitorConnectionParams", @"root\wmi"))
+            {
+                var inst = NormalizeMonitorInstance(mo["InstanceName"]?.ToString());
+                if (string.IsNullOrEmpty(inst)) continue;
+                var tech = Convert.ToUInt32(mo["VideoOutputTechnology"] ?? 0u);
+                var label = tech switch
+                {
+                    0u => "VGA",
+                    4u => "DVI",
+                    5u => "HDMI",
+                    10u => "DP",
+                    6u or 11u or 0x80000000u => "내장",
+                    _ => ""
+                };
+                if (!string.IsNullOrEmpty(label)) connByInstance[inst] = label;
+            }
+        }
+        catch { }
+
+        var monitorDetails = new List<string>();
+        try
+        {
+            foreach (var mo in QueryWmi("SELECT InstanceName, ManufacturerName, UserFriendlyName, SerialNumberID, YearOfManufacture FROM WmiMonitorID", @"root\wmi"))
+            {
+                var inst = NormalizeMonitorInstance(mo["InstanceName"]?.ToString());
+                var mfgCode = DecodeEdidString(mo["ManufacturerName"] as ushort[]);
+                var brand = MapMonitorBrand(mfgCode);
+                var model = DecodeEdidString(mo["UserFriendlyName"] as ushort[]);
+                var serial = DecodeEdidString(mo["SerialNumberID"] as ushort[]);
+                var year = Convert.ToInt32(mo["YearOfManufacture"] ?? 0);
+
+                var extras = new List<string>();
+                if (!string.IsNullOrEmpty(inst) && sizeByInstance.TryGetValue(inst, out var inch)) extras.Add(inch);
+                if (year is >= 2000 and <= 2100) extras.Add($"{year}년");
+                if (!string.IsNullOrEmpty(inst) && connByInstance.TryGetValue(inst, out var conn)) extras.Add(conn);
+                if (!string.IsNullOrEmpty(serial) && serial != "0") extras.Add($"SN:{serial}");
+
+                var title = string.Join(" ", new[] { brand, model }.Where(x => !string.IsNullOrEmpty(x)));
+                if (string.IsNullOrEmpty(title)) title = "모니터";
+                monitorDetails.Add(extras.Count > 0 ? $"{title} ({string.Join(", ", extras)})" : title);
+            }
+        }
+        catch { }
+
         var resText = $"{screens.Count}대 ({string.Join(", ", screens)})";
-        return edidNames.Count > 0 ? $"{resText} | {string.Join(", ", edidNames)}" : resText;
+        return monitorDetails.Count > 0 ? $"{resText} | {string.Join(" / ", monitorDetails)}" : resText;
     });
+
+    private static string NormalizeMonitorInstance(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var idx = raw.LastIndexOf('_');
+        return idx > 0 ? raw[..idx] : raw;
+    }
+
+    private static string DecodeEdidString(ushort[]? chars)
+    {
+        if (chars == null || chars.Length == 0) return "";
+        return new string(chars.Where(c => c is >= 32 and <= 126).Select(c => (char)c).ToArray()).Trim();
+    }
+
+    private static string MapMonitorBrand(string code) => code.ToUpperInvariant() switch
+    {
+        "SAM" => "삼성",
+        "GSM" => "LG",
+        "DEL" => "Dell",
+        "HPN" or "HWP" => "HP",
+        "AOC" => "AOC/알파스캔",
+        "BNQ" => "BenQ",
+        "ACR" => "Acer",
+        "ACI" or "AUS" => "ASUS",
+        "LEN" => "Lenovo",
+        "PHL" => "Philips",
+        "MSI" => "MSI",
+        "VSC" => "ViewSonic",
+        "ENC" => "EIZO",
+        "LGD" => "LG패널(내장)",
+        "SDC" => "삼성패널(내장)",
+        "BOE" or "AUO" or "CMN" => $"내장({code})",
+        _ => code
+    };
 
     private static string CollectOsEditionBuild() => Safe(() =>
     {
