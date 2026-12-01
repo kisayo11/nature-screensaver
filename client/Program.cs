@@ -11,7 +11,7 @@ namespace NatureScreensaver;
 
 internal static class Program
 {
-    public const string AppVersion = "2.2.2";
+    public const string AppVersion = "2.2.3";
 
     [STAThread]
     private static void Main(string[] args)
@@ -293,79 +293,63 @@ public sealed class ScreensaverForm : Form
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
         var now = DateTime.Now;
-        var timeStr = now.ToString("HH:mm:ss");
-        var sepStr = "  ·  ";
-        var dateStr = now.ToString("M월 d일 (ddd)");
+        var parts = new List<string>
+        {
+            now.ToString("HH:mm:ss"),
+            now.ToString("M월 d일 (ddd)")
+        };
 
-        string? ddayStr = null;
+        if (!string.IsNullOrWhiteSpace(_weatherText))
+            parts.Add(_weatherText);
+
         if (!string.IsNullOrWhiteSpace(_config.DDayDate) && DateTime.TryParse(_config.DDayDate, out var targetDate))
         {
             var days = (targetDate.Date - DateTime.Today).Days;
             var ddayVal = days == 0 ? "D-Day" : (days > 0 ? $"D-{days}" : $"D+{Math.Abs(days)}");
-            ddayStr = string.IsNullOrWhiteSpace(_config.DDayTitle) ? ddayVal : $"{_config.DDayTitle} {ddayVal}";
+            parts.Add(string.IsNullOrWhiteSpace(_config.DDayTitle) ? ddayVal : $"{_config.DDayTitle} {ddayVal}");
         }
 
-        using var fontTime = new Font("Malgun Gothic", 16f, FontStyle.Bold);
-        using var fontDate = new Font("Malgun Gothic", 14f, FontStyle.Bold);
-        using var whiteBrush = new SolidBrush(Color.White);
-        using var dateBrush = new SolidBrush(Color.FromArgb(230, 240, 235));
-        using var weatherBrush = new SolidBrush(Color.FromArgb(235, 209, 151));
-        using var sepBrush = new SolidBrush(Color.FromArgb(130, 255, 255, 255));
-        using var ddayBrush = new SolidBrush(Color.FromArgb(154, 217, 178));
+        const string sepStr = "  ·  ";
+        using var font = new Font("Malgun Gothic", 14.5f, FontStyle.Bold);
+        using var textBrush = new SolidBrush(Color.White);
+        using var sepBrush = new SolidBrush(Color.FromArgb(135, 255, 255, 255));
 
         var sf = StringFormat.GenericTypographic;
-        var timeSize = g.MeasureString(timeStr, fontTime, PointF.Empty, sf);
-        var sepSize = g.MeasureString(sepStr, fontDate, PointF.Empty, sf);
-        var dateSize = g.MeasureString(dateStr, fontDate, PointF.Empty, sf);
-        var hasWeather = !string.IsNullOrWhiteSpace(_weatherText);
-        var weatherSize = hasWeather ? g.MeasureString(_weatherText, fontDate, PointF.Empty, sf) : SizeF.Empty;
-        var ddaySize = ddayStr != null ? g.MeasureString(ddayStr, fontDate, PointF.Empty, sf) : SizeF.Empty;
+        var sepSize = g.MeasureString(sepStr, font, PointF.Empty, sf);
+        var partSizes = parts.Select(p => g.MeasureString(p, font, PointF.Empty, sf)).ToList();
 
-        float contentW = timeSize.Width + sepSize.Width + dateSize.Width
-            + (hasWeather ? sepSize.Width + weatherSize.Width : 0f)
-            + (ddayStr != null ? sepSize.Width + ddaySize.Width : 0f);
+        float contentW = partSizes.Sum(s => s.Width) + sepSize.Width * Math.Max(0, parts.Count - 1);
+        float textH = partSizes[0].Height;
 
         int padX = 30;
-        int pillH = 48;
+        int pillH = 46;
         int pillW = (int)Math.Ceiling(contentW) + padX * 2;
         int pillX = (Width - pillW) / 2;
         int pillY = Height - pillH - 26;
         var pillRect = new Rectangle(pillX, pillY, pillW, pillH);
 
-        // 하단 중앙 반투명 플로팅 캡슐 (네이처 딥 포레스트 톤)
-        using (var bgBrush = new SolidBrush(Color.FromArgb(178, 10, 24, 18)))
+        // 하단 중앙 반투명 플로팅 캡슐 (단일 폰트·크기·색상 통일)
+        using (var bgBrush = new SolidBrush(Color.FromArgb(180, 10, 24, 18)))
         {
             g.FillRoundedRectangle(bgBrush, pillRect, pillH / 2);
         }
-        using (var borderPen = new Pen(Color.FromArgb(48, 255, 255, 255), 1))
+        using (var borderPen = new Pen(Color.FromArgb(50, 255, 255, 255), 1))
         {
             g.DrawRoundedRectangle(borderPen, pillRect, pillH / 2);
         }
 
         float curX = pillX + padX;
-        float timeY = pillY + (pillH - timeSize.Height) / 2f;
-        float dateY = pillY + (pillH - dateSize.Height) / 2f;
+        float textY = pillY + (pillH - textH) / 2f;
 
-        g.DrawString(timeStr, fontTime, whiteBrush, curX, timeY, sf);
-        curX += timeSize.Width;
-        g.DrawString(sepStr, fontDate, sepBrush, curX, dateY, sf);
-        curX += sepSize.Width;
-        g.DrawString(dateStr, fontDate, dateBrush, curX, dateY, sf);
-        curX += dateSize.Width;
-
-        if (hasWeather)
+        for (int i = 0; i < parts.Count; i++)
         {
-            g.DrawString(sepStr, fontDate, sepBrush, curX, dateY, sf);
-            curX += sepSize.Width;
-            g.DrawString(_weatherText, fontDate, weatherBrush, curX, dateY, sf);
-            curX += weatherSize.Width;
-        }
-
-        if (ddayStr != null)
-        {
-            g.DrawString(sepStr, fontDate, sepBrush, curX, dateY, sf);
-            curX += sepSize.Width;
-            g.DrawString(ddayStr, fontDate, ddayBrush, curX, dateY, sf);
+            if (i > 0)
+            {
+                g.DrawString(sepStr, font, sepBrush, curX, textY, sf);
+                curX += sepSize.Width;
+            }
+            g.DrawString(parts[i], font, textBrush, curX, textY, sf);
+            curX += partSizes[i].Width;
         }
     }
 
