@@ -11,7 +11,7 @@ namespace NatureScreensaver;
 
 internal static class Program
 {
-    public const string AppVersion = "2.2.1";
+    public const string AppVersion = "2.2.2";
 
     [STAThread]
     private static void Main(string[] args)
@@ -103,6 +103,7 @@ public sealed class ScreensaverForm : Form
     private int _index = -1;
     private Point _startMouse;
     private string _lastSyncError = "";
+    private static volatile string _weatherText = "";
 
     // 크로스페이드(Cross-Fade) 전환용 이미지 및 알파 값
     private Image? _currentImage;
@@ -292,8 +293,7 @@ public sealed class ScreensaverForm : Form
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
         var now = DateTime.Now;
-        var hmStr = now.ToString("HH:mm");
-        var secStr = now.ToString(":ss");
+        var timeStr = now.ToString("HH:mm:ss");
         var sepStr = "  ·  ";
         var dateStr = now.ToString("M월 d일 (ddd)");
 
@@ -305,26 +305,27 @@ public sealed class ScreensaverForm : Form
             ddayStr = string.IsNullOrWhiteSpace(_config.DDayTitle) ? ddayVal : $"{_config.DDayTitle} {ddayVal}";
         }
 
-        using var fontHm = new Font("Malgun Gothic", 17.5f, FontStyle.Bold);
-        using var fontSec = new Font("Malgun Gothic", 11.5f, FontStyle.Bold);
-        using var fontDate = new Font("Malgun Gothic", 13.5f, FontStyle.Bold);
+        using var fontTime = new Font("Malgun Gothic", 16f, FontStyle.Bold);
+        using var fontDate = new Font("Malgun Gothic", 14f, FontStyle.Bold);
         using var whiteBrush = new SolidBrush(Color.White);
-        using var goldBrush = new SolidBrush(Color.FromArgb(235, 209, 151));
         using var dateBrush = new SolidBrush(Color.FromArgb(230, 240, 235));
+        using var weatherBrush = new SolidBrush(Color.FromArgb(235, 209, 151));
         using var sepBrush = new SolidBrush(Color.FromArgb(130, 255, 255, 255));
         using var ddayBrush = new SolidBrush(Color.FromArgb(154, 217, 178));
 
         var sf = StringFormat.GenericTypographic;
-        var hmSize = g.MeasureString(hmStr, fontHm, PointF.Empty, sf);
-        var secSize = g.MeasureString(secStr, fontSec, PointF.Empty, sf);
+        var timeSize = g.MeasureString(timeStr, fontTime, PointF.Empty, sf);
         var sepSize = g.MeasureString(sepStr, fontDate, PointF.Empty, sf);
         var dateSize = g.MeasureString(dateStr, fontDate, PointF.Empty, sf);
+        var hasWeather = !string.IsNullOrWhiteSpace(_weatherText);
+        var weatherSize = hasWeather ? g.MeasureString(_weatherText, fontDate, PointF.Empty, sf) : SizeF.Empty;
         var ddaySize = ddayStr != null ? g.MeasureString(ddayStr, fontDate, PointF.Empty, sf) : SizeF.Empty;
 
-        float contentW = hmSize.Width + secSize.Width + sepSize.Width + dateSize.Width
+        float contentW = timeSize.Width + sepSize.Width + dateSize.Width
+            + (hasWeather ? sepSize.Width + weatherSize.Width : 0f)
             + (ddayStr != null ? sepSize.Width + ddaySize.Width : 0f);
 
-        int padX = 28;
+        int padX = 30;
         int pillH = 48;
         int pillW = (int)Math.Ceiling(contentW) + padX * 2;
         int pillX = (Width - pillW) / 2;
@@ -342,18 +343,23 @@ public sealed class ScreensaverForm : Form
         }
 
         float curX = pillX + padX;
-        float hmY = pillY + (pillH - hmSize.Height) / 2f;
-        float secY = hmY + (hmSize.Height - secSize.Height) - 3f;
+        float timeY = pillY + (pillH - timeSize.Height) / 2f;
         float dateY = pillY + (pillH - dateSize.Height) / 2f;
 
-        g.DrawString(hmStr, fontHm, whiteBrush, curX, hmY, sf);
-        curX += hmSize.Width;
-        g.DrawString(secStr, fontSec, goldBrush, curX, secY, sf);
-        curX += secSize.Width;
+        g.DrawString(timeStr, fontTime, whiteBrush, curX, timeY, sf);
+        curX += timeSize.Width;
         g.DrawString(sepStr, fontDate, sepBrush, curX, dateY, sf);
         curX += sepSize.Width;
         g.DrawString(dateStr, fontDate, dateBrush, curX, dateY, sf);
         curX += dateSize.Width;
+
+        if (hasWeather)
+        {
+            g.DrawString(sepStr, fontDate, sepBrush, curX, dateY, sf);
+            curX += sepSize.Width;
+            g.DrawString(_weatherText, fontDate, weatherBrush, curX, dateY, sf);
+            curX += weatherSize.Width;
+        }
 
         if (ddayStr != null)
         {
@@ -441,6 +447,14 @@ public sealed class ScreensaverForm : Form
             var serverTimeUtc = resp.Headers.Date;
             var manifest = await resp.Content.ReadFromJsonAsync<ClientManifest>();
             if (manifest == null) return;
+
+            // 0. 실시간 날씨 로드 (30분 캐시)
+            var weather = await WeatherFetcher.GetWeatherAsync(http, manifest.WeatherLat, manifest.WeatherLon, _baseDir);
+            if (!string.IsNullOrWhiteSpace(weather))
+            {
+                _weatherText = weather;
+                try { BeginInvoke(() => Invalidate()); } catch { }
+            }
 
             // 1. 24시간 주기(또는 IP/버전 변경 시) 어드밴스드 PC 현황 -> 구글 시트 전송
             await RunInventoryIfDueAsync(http, manifest, slideVersion, serverTimeUtc, logPath);

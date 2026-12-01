@@ -22,7 +22,87 @@ public sealed class ClientManifest
     [JsonPropertyName("inventoryWebhookUrl")] public string InventoryWebhookUrl { get; set; } = "";
     [JsonPropertyName("inventoryApiKey")] public string InventoryApiKey { get; set; } = "";
     [JsonPropertyName("inventoryIntervalHours")] public int InventoryIntervalHours { get; set; } = 24;
+    [JsonPropertyName("weatherLat")] public double? WeatherLat { get; set; }
+    [JsonPropertyName("weatherLon")] public double? WeatherLon { get; set; }
     [JsonPropertyName("softwareKeywords")] public List<string> SoftwareKeywords { get; set; } = [];
+}
+
+public sealed class WeatherCache
+{
+    public DateTimeOffset UpdatedUtc { get; set; } = DateTimeOffset.MinValue;
+    public double Lat { get; set; }
+    public double Lon { get; set; }
+    public string Summary { get; set; } = "";
+}
+
+public static class WeatherFetcher
+{
+    public static async Task<string> GetWeatherAsync(HttpClient http, double? lat, double? lon, string baseDir)
+    {
+        var cachePath = Path.Combine(baseDir, "weather-cache.json");
+        WeatherCache? cache = null;
+        try
+        {
+            if (File.Exists(cachePath))
+                cache = JsonSerializer.Deserialize<WeatherCache>(await File.ReadAllTextAsync(cachePath));
+        }
+        catch { }
+
+        if (cache != null && !string.IsNullOrWhiteSpace(cache.Summary)
+            && (DateTimeOffset.UtcNow - cache.UpdatedUtc) < TimeSpan.FromMinutes(30))
+        {
+            return cache.Summary;
+        }
+
+        try
+        {
+            double targetLat = lat ?? cache?.Lat ?? 0;
+            double targetLon = lon ?? cache?.Lon ?? 0;
+
+            if (targetLat == 0 && targetLon == 0)
+            {
+                using var geoCts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                using var geoDoc = JsonDocument.Parse(await http.GetStringAsync("https://ipwho.is/", geoCts.Token));
+                if (geoDoc.RootElement.TryGetProperty("latitude", out var latEl) &&
+                    geoDoc.RootElement.TryGetProperty("longitude", out var lonEl))
+                {
+                    targetLat = latEl.GetDouble();
+                    targetLon = lonEl.GetDouble();
+                }
+            }
+
+            if (targetLat == 0 && targetLon == 0) { targetLat = 37.5665; targetLon = 126.9780; } // 서울 기본값
+
+            var url = $"https://api.open-meteo.com/v1/forecast?latitude={targetLat:F4}&longitude={targetLon:F4}&current=temperature_2m,weather_code&timezone=Asia%2FSeoul";
+            using var wCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var wDoc = JsonDocument.Parse(await http.GetStringAsync(url, wCts.Token));
+            var cur = wDoc.RootElement.GetProperty("current");
+            var temp = Math.Round(cur.GetProperty("temperature_2m").GetDouble());
+            var code = cur.GetProperty("weather_code").GetInt32();
+            var cond = MapWeatherCode(code);
+            var summary = $"{temp:0}° {cond}";
+
+            var next = new WeatherCache { UpdatedUtc = DateTimeOffset.UtcNow, Lat = targetLat, Lon = targetLon, Summary = summary };
+            await File.WriteAllTextAsync(cachePath, JsonSerializer.Serialize(next));
+            return summary;
+        }
+        catch
+        {
+            return cache?.Summary ?? "";
+        }
+    }
+
+    private static string MapWeatherCode(int code) => code switch
+    {
+        0 => "맑음",
+        1 or 2 => "구름조금",
+        3 => "흐림",
+        45 or 48 => "안개",
+        >= 51 and <= 67 or >= 80 and <= 82 => "비",
+        >= 71 and <= 77 or 85 or 86 => "눈",
+        >= 95 => "천둥번개",
+        _ => "맑음"
+    };
 }
 
 public sealed class InventoryState
