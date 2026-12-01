@@ -11,7 +11,7 @@ namespace NatureScreensaver;
 
 internal static class Program
 {
-    public const string AppVersion = "2.1.1";
+    public const string AppVersion = "2.2.0";
 
     [STAThread]
     private static void Main(string[] args)
@@ -289,72 +289,78 @@ public sealed class ScreensaverForm : Form
 
     private void DrawModernOverlayBar(Graphics g)
     {
-        int barHeight = 56;
-        var barRect = new Rectangle(0, Height - barHeight, Width, barHeight);
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
-        // 반투명 다크 글래스 바 (가독성 강화)
-        using (var barBrush = new SolidBrush(Color.FromArgb(205, 10, 15, 20)))
-        {
-            g.FillRectangle(barBrush, barRect);
-        }
-        using (var borderPen = new Pen(Color.FromArgb(55, 255, 255, 255), 1))
-        {
-            g.DrawLine(borderPen, 0, Height - barHeight, Width, Height - barHeight);
-        }
+        var now = DateTime.Now;
+        var hmStr = now.ToString("HH:mm");
+        var secStr = now.ToString(":ss");
+        var sepStr = "  ·  ";
+        var dateStr = now.ToString("M월 d일 (ddd)");
 
-        using var fontDate = new Font("Malgun Gothic", 15f, FontStyle.Bold);
-        using var fontTime = new Font("Malgun Gothic", 17.5f, FontStyle.Bold);
-        using var fontDDay = new Font("Malgun Gothic", 11f, FontStyle.Bold);
-        using var textBrush = new SolidBrush(Color.White);
-        using var dateBrush = new SolidBrush(Color.FromArgb(225, 240, 255));
-        using var sepBrush = new SolidBrush(Color.FromArgb(120, 255, 255, 255));
-
-        // 1. 우측: D-Day 배지 (설정된 경우)
-        int rightLimit = Width - 24;
+        string? ddayStr = null;
         if (!string.IsNullOrWhiteSpace(_config.DDayDate) && DateTime.TryParse(_config.DDayDate, out var targetDate))
         {
             var days = (targetDate.Date - DateTime.Today).Days;
-            var ddayText = days == 0 ? "D-Day" : (days > 0 ? $"D-{days}" : $"D+{Math.Abs(days)}");
-            var fullBadgeText = string.IsNullOrWhiteSpace(_config.DDayTitle)
-                ? $"🌿 {ddayText}"
-                : $"🌿 {_config.DDayTitle}  {ddayText}";
-
-            var badgeSize = g.MeasureString(fullBadgeText, fontDDay);
-            int badgeW = (int)badgeSize.Width + 24;
-            int badgeH = 32;
-            int badgeX = rightLimit - badgeW;
-            int badgeY = Height - barHeight + (barHeight - badgeH) / 2;
-
-            using (var badgeBg = new SolidBrush(Color.FromArgb(220, 16, 185, 129)))
-            {
-                g.FillRoundedRectangle(badgeBg, new Rectangle(badgeX, badgeY, badgeW, badgeH), 6);
-            }
-            g.DrawString(fullBadgeText, fontDDay, textBrush, badgeX + 12, badgeY + 5);
-            rightLimit = badgeX - 24;
+            var ddayVal = days == 0 ? "D-Day" : (days > 0 ? $"D-{days}" : $"D+{Math.Abs(days)}");
+            ddayStr = string.IsNullOrWhiteSpace(_config.DDayTitle) ? ddayVal : $"{_config.DDayTitle} {ddayVal}";
         }
 
-        // 2. 날짜·요일 + 실시간 시계 (공지 문구 제거, 크고 선명하게 표시)
-        var now = DateTime.Now;
-        var dateStr = now.ToString("yyyy년 M월 d일 (ddd)");
-        var sepStr = "  |  ";
-        var clockStr = now.ToString("HH:mm:ss");
+        using var fontHm = new Font("Malgun Gothic", 17.5f, FontStyle.Bold);
+        using var fontSec = new Font("Malgun Gothic", 11.5f, FontStyle.Bold);
+        using var fontDate = new Font("Malgun Gothic", 13.5f, FontStyle.Bold);
+        using var whiteBrush = new SolidBrush(Color.White);
+        using var goldBrush = new SolidBrush(Color.FromArgb(235, 209, 151));
+        using var dateBrush = new SolidBrush(Color.FromArgb(230, 240, 235));
+        using var sepBrush = new SolidBrush(Color.FromArgb(130, 255, 255, 255));
+        using var ddayBrush = new SolidBrush(Color.FromArgb(154, 217, 178));
 
-        var dateSize = g.MeasureString(dateStr, fontDate);
-        var sepSize = g.MeasureString(sepStr, fontDate);
-        var clockSize = g.MeasureString(clockStr, fontTime);
-        float totalW = dateSize.Width + sepSize.Width + clockSize.Width;
+        var sf = StringFormat.GenericTypographic;
+        var hmSize = g.MeasureString(hmStr, fontHm, PointF.Empty, sf);
+        var secSize = g.MeasureString(secStr, fontSec, PointF.Empty, sf);
+        var sepSize = g.MeasureString(sepStr, fontDate, PointF.Empty, sf);
+        var dateSize = g.MeasureString(dateStr, fontDate, PointF.Empty, sf);
+        var ddaySize = ddayStr != null ? g.MeasureString(ddayStr, fontDate, PointF.Empty, sf) : SizeF.Empty;
 
-        float startX = (Width - totalW) / 2;
-        if (startX + totalW > rightLimit) startX = 28;
-        if (startX < 28) startX = 28;
+        float contentW = hmSize.Width + secSize.Width + sepSize.Width + dateSize.Width
+            + (ddayStr != null ? sepSize.Width + ddaySize.Width : 0f);
 
-        float dateY = Height - barHeight + (barHeight - dateSize.Height) / 2;
-        float clockY = Height - barHeight + (barHeight - clockSize.Height) / 2;
+        int padX = 28;
+        int pillH = 48;
+        int pillW = (int)Math.Ceiling(contentW) + padX * 2;
+        int pillX = (Width - pillW) / 2;
+        int pillY = Height - pillH - 26;
+        var pillRect = new Rectangle(pillX, pillY, pillW, pillH);
 
-        g.DrawString(dateStr, fontDate, dateBrush, startX, dateY);
-        g.DrawString(sepStr, fontDate, sepBrush, startX + dateSize.Width, dateY);
-        g.DrawString(clockStr, fontTime, textBrush, startX + dateSize.Width + sepSize.Width, clockY);
+        // 하단 중앙 반투명 플로팅 캡슐 (네이처 딥 포레스트 톤)
+        using (var bgBrush = new SolidBrush(Color.FromArgb(178, 10, 24, 18)))
+        {
+            g.FillRoundedRectangle(bgBrush, pillRect, pillH / 2);
+        }
+        using (var borderPen = new Pen(Color.FromArgb(48, 255, 255, 255), 1))
+        {
+            g.DrawRoundedRectangle(borderPen, pillRect, pillH / 2);
+        }
+
+        float curX = pillX + padX;
+        float hmY = pillY + (pillH - hmSize.Height) / 2f;
+        float secY = hmY + (hmSize.Height - secSize.Height) - 3f;
+        float dateY = pillY + (pillH - dateSize.Height) / 2f;
+
+        g.DrawString(hmStr, fontHm, whiteBrush, curX, hmY, sf);
+        curX += hmSize.Width;
+        g.DrawString(secStr, fontSec, goldBrush, curX, secY, sf);
+        curX += secSize.Width;
+        g.DrawString(sepStr, fontDate, sepBrush, curX, dateY, sf);
+        curX += sepSize.Width;
+        g.DrawString(dateStr, fontDate, dateBrush, curX, dateY, sf);
+        curX += dateSize.Width;
+
+        if (ddayStr != null)
+        {
+            g.DrawString(sepStr, fontDate, sepBrush, curX, dateY, sf);
+            curX += sepSize.Width;
+            g.DrawString(ddayStr, fontDate, ddayBrush, curX, dateY, sf);
+        }
     }
 
     private async Task SyncAndStart(bool startTimers = true)
@@ -701,6 +707,12 @@ public static class GraphicsExtensions
     {
         using var path = CreateRoundedRectanglePath(bounds, cornerRadius);
         g.FillPath(brush, path);
+    }
+
+    public static void DrawRoundedRectangle(this Graphics g, Pen pen, Rectangle bounds, int cornerRadius)
+    {
+        using var path = CreateRoundedRectanglePath(bounds, cornerRadius);
+        g.DrawPath(pen, path);
     }
 
     private static GraphicsPath CreateRoundedRectanglePath(Rectangle bounds, int radius)
