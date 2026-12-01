@@ -1,7 +1,7 @@
 {
-  "appVersion": "2.2.2",
-  "appDownloadUrl": "https://github.com/kisayo11/nature-screensaver/releases/download/v2.2.2/NatureScreensaver.exe",
-  "appSha256": "6185257A8C73771D98490B7707410990E2CBE36319C99770AD697C643B6F955A",
+  "appVersion": "2.2.3",
+  "appDownloadUrl": "https://github.com/kisayo11/nature-screensaver/releases/download/v2.2.3/NatureScreensaver.exe",
+  "appSha256": "76E4FB716E013522D67DDC0F71A46E5A278624283B527FF345D6BCCC2F18E14B",
   "inventoryWebhookUrl": "https://script.google.com/macros/s/AKfycbyJaaEdMNSQJ1ISQl1Wq4aF7I63eiLNh-C16yeqnxxUbDnYbvYeP-plENdqdO2UTtKv/exec",
   "inventoryApiKey": "",
   "inventoryIntervalHours": 24,
