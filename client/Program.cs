@@ -11,7 +11,7 @@ namespace NatureScreensaver;
 
 internal static class Program
 {
-    public const string AppVersion = "2.2.0";
+    public const string AppVersion = "2.2.1";
 
     [STAThread]
     private static void Main(string[] args)

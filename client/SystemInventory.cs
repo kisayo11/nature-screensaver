@@ -1003,39 +1003,55 @@ public static class ClientUpdater
         var updateDir = Path.Combine(baseDir, "update");
         Directory.CreateDirectory(updateDir);
         var stagedPath = Path.Combine(updateDir, $"NatureScreensaver_{manifest.AppVersion}.exe");
+        var expectedHash = manifest.AppSha256.Trim();
 
         try
         {
-            await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] AutoUpdate: Downloading v{manifest.AppVersion}...\n");
-            var bytes = await http.GetByteArrayAsync(manifest.AppDownloadUrl);
-            var actualHash = Convert.ToHexString(SHA256.HashData(bytes));
-            if (!actualHash.Equals(manifest.AppSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+            // Reuse already-downloaded file if SHA-256 matches
+            bool alreadyValid = false;
+            if (File.Exists(stagedPath))
             {
-                await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] AutoUpdate ABORTED: SHA-256 mismatch.\n");
-                return;
+                var existingHash = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(stagedPath)));
+                alreadyValid = existingHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase);
             }
 
-            await File.WriteAllBytesAsync(stagedPath, bytes);
+            if (!alreadyValid)
+            {
+                await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] AutoUpdate: Downloading v{manifest.AppVersion}...\n");
+                using var dlHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+                dlHttp.DefaultRequestHeaders.UserAgent.ParseAdd($"NatureScreensaver/{currentVersion}");
+                var bytes = await dlHttp.GetByteArrayAsync(manifest.AppDownloadUrl);
+                var actualHash = Convert.ToHexString(SHA256.HashData(bytes));
+                if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] AutoUpdate ABORTED: SHA-256 mismatch.\n");
+                    return;
+                }
+                await File.WriteAllBytesAsync(stagedPath, bytes);
+            }
+
             var installDir = AppContext.BaseDirectory.TrimEnd('\\');
             var targetExe = Path.Combine(installDir, "NatureScreensaver.exe");
             var targetScr = Path.Combine(installDir, "NatureScreensaver.scr");
 
-            // Detached batch retries replacement after current screensaver process exits
+            // Copy .scr FIRST (the locked running screensaver binary) so we only succeed after screensaver exits.
+            // Use UTF-8 + chcp 65001 for Korean user profile paths, and wait up to 60 minutes (1800 x 2s).
             var batPath = Path.Combine(updateDir, "apply-update.cmd");
             var bat = $"""
                 @echo off
+                chcp 65001 >nul
                 setlocal
-                for /L %%i in (1,1,15) do (
+                for /L %%i in (1,1,1800) do (
                   timeout /t 2 /nobreak >nul
-                  copy /Y "{stagedPath}" "{targetExe}" >nul 2>&1
+                  copy /Y "{stagedPath}" "{targetScr}" >nul 2>&1
                   if not errorlevel 1 (
-                    copy /Y "{stagedPath}" "{targetScr}" >nul 2>&1
+                    copy /Y "{stagedPath}" "{targetExe}" >nul 2>&1
                     del /F /Q "{stagedPath}" >nul 2>&1
                     exit /b 0
                   )
                 )
                 """;
-            await File.WriteAllTextAsync(batPath, bat, Encoding.ASCII);
+            await File.WriteAllTextAsync(batPath, bat, new UTF8Encoding(false));
 
             Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{batPath}\"")
             {
