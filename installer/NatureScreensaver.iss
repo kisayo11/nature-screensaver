@@ -1,5 +1,5 @@
 #define AppName "Nature Screensaver"
-#define AppVersion "2.2.4"
+#define AppVersion "2.2.5"
 
 [Setup]
 AppId={{B50E2B50-D500-4DA9-A0D0-52E4C8E2C1AE}

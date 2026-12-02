@@ -11,18 +11,32 @@ namespace NatureScreensaver;
 
 internal static class Program
 {
-    public const string AppVersion = "2.2.4";
+    public const string AppVersion = "2.2.5";
+    private static readonly object LogLock = new();
+
+    public static void SafeLog(string logPath, string message)
+    {
+        try
+        {
+            lock (LogLock)
+            {
+                if (File.Exists(logPath) && new FileInfo(logPath).Length > 200_000)
+                {
+                    var tail = File.ReadAllText(logPath);
+                    File.WriteAllText(logPath, tail.Length > 20_000 ? tail[^20_000..] : tail);
+                }
+                File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}\n");
+            }
+        }
+        catch { }
+    }
 
     [STAThread]
     private static void Main(string[] args)
     {
         var baseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NatureScreensaver");
         Directory.CreateDirectory(baseDir);
-        try 
-        { 
-            File.AppendAllText(Path.Combine(baseDir, "sync.log"), $"[{DateTime.Now}] Main started. v{AppVersion} Mode: {(args.Length > 0 ? args[0] : "none")} (Args: {string.Join(" ", args)})\n"); 
-        } 
-        catch {}
+        SafeLog(Path.Combine(baseDir, "sync.log"), $"Main started. v{AppVersion} Mode: {(args.Length > 0 ? args[0] : "none")} (Args: {string.Join(" ", args)})");
 
         ApplicationConfiguration.Initialize();
         var mode = args.Length > 0 ? args[0].ToLowerInvariant() : "/s";
@@ -132,7 +146,7 @@ public sealed class ScreensaverForm : Form
             WindowState = FormWindowState.Normal;
             TopMost = true;
             ShowInTaskbar = false;
-            Cursor.Hide();
+            if (_isPrimary) Cursor.Hide();
         }
         else
         {
@@ -388,12 +402,12 @@ public sealed class ScreensaverForm : Form
         try
         {
             var settings = await LoadLocalSettings();
-            await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] Sync started. ConfigUrl: {settings.ConfigUrl}\n");
+            Program.SafeLog(logPath, $"Sync started. ConfigUrl: {settings.ConfigUrl}");
             
             if (!string.IsNullOrWhiteSpace(settings.ConfigUrl))
             {
                 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
-                http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) NatureScreensaver/2.0");
+                http.DefaultRequestHeaders.UserAgent.ParseAdd($"Mozilla/5.0 (Windows NT 10.0; Win64; x64) NatureScreensaver/{Program.AppVersion}");
                 http.DefaultRequestHeaders.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true, NoStore = true, MustRevalidate = true };
                 
                 var cacheBustUrl = settings.ConfigUrl.Contains('?') 
@@ -401,17 +415,17 @@ public sealed class ScreensaverForm : Form
                     : $"{settings.ConfigUrl}?_cb={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
                     
                 var remote = await http.GetFromJsonAsync<Config>(cacheBustUrl);
-                await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] Remote fetched. Version: {remote?.Version}, Slides: {remote?.Slides?.Count}\n");
+                Program.SafeLog(logPath, $"Remote fetched. Version: {remote?.Version}, Slides: {remote?.Slides?.Count}");
                 
                 if (remote?.Slides?.Count > 0 && ShouldDownload(remote))
                 {
-                    await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] Starting DownloadSlides...\n");
+                    Program.SafeLog(logPath, "Starting DownloadSlides...");
                     await DownloadSlides(http, remote);
                     _config = remote;
                     await WriteJson(Path.Combine(_baseDir, "last-config.json"), remote);
                     RefreshImageList();
                     ApplyConfigToTimers();
-                    await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] DownloadSlides finished. Images count: {_slideItems.Count}\n");
+                    Program.SafeLog(logPath, $"DownloadSlides finished. Images count: {_slideItems.Count}");
                     _index = -1;
                     ShowNext();
                 }
@@ -427,7 +441,7 @@ public sealed class ScreensaverForm : Form
         catch (Exception ex)
         {
             _lastSyncError = ex.Message;
-            await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] SYNC ERROR: {ex}\n");
+            Program.SafeLog(logPath, $"SYNC ERROR: {ex.Message}");
             RefreshImageList();
             if (_currentImage == null) ShowNext();
         }
@@ -506,7 +520,7 @@ public sealed class ScreensaverForm : Form
             state.LastInternalIp = payload.InternalIp;
             state.LastAppVersion = Program.AppVersion;
             await WriteJson(statePath, state);
-            await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] Inventory reported to Google Sheet.\n");
+            Program.SafeLog(logPath, "Inventory reported to Google Sheet.");
         }
     }
 
@@ -600,7 +614,9 @@ public sealed class ScreensaverForm : Form
         {
             var bytes = File.ReadAllBytes(item.FilePath);
             using var ms = new MemoryStream(bytes);
-            var loaded = Image.FromStream(ms);
+            using var raw = Image.FromStream(ms);
+            // GDI+ 스트림 의존성 제거: 독립 Bitmap으로 복사해 리페인트 중 예외·깜빡임 방지
+            var loaded = new Bitmap(raw);
 
             // 다음 슬라이드 재생 시간 적용 (개별 슬라이드 설정 우선)
             int duration = Math.Max(3, item.DurationSeconds > 0 ? item.DurationSeconds : _config.SlideDurationSeconds);

@@ -1097,14 +1097,14 @@ public static class ClientUpdater
 
             if (!alreadyValid)
             {
-                await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] AutoUpdate: Downloading v{manifest.AppVersion}...\n");
+                Program.SafeLog(logPath, $"AutoUpdate: Downloading v{manifest.AppVersion}...");
                 using var dlHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
                 dlHttp.DefaultRequestHeaders.UserAgent.ParseAdd($"NatureScreensaver/{currentVersion}");
                 var bytes = await dlHttp.GetByteArrayAsync(manifest.AppDownloadUrl);
                 var actualHash = Convert.ToHexString(SHA256.HashData(bytes));
                 if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
                 {
-                    await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] AutoUpdate ABORTED: SHA-256 mismatch.\n");
+                    Program.SafeLog(logPath, "AutoUpdate ABORTED: SHA-256 mismatch.");
                     return;
                 }
                 await File.WriteAllBytesAsync(stagedPath, bytes);
@@ -1139,11 +1139,11 @@ public static class ClientUpdater
                 UseShellExecute = false,
                 WindowStyle = ProcessWindowStyle.Hidden
             });
-            await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] AutoUpdate staged for v{manifest.AppVersion}.\n");
+            Program.SafeLog(logPath, $"AutoUpdate staged for v{manifest.AppVersion}.");
         }
         catch (Exception ex)
         {
-            await File.AppendAllTextAsync(logPath, $"[{DateTime.Now}] AutoUpdate ERROR: {ex.Message}\n");
+            Program.SafeLog(logPath, $"AutoUpdate ERROR: {ex.Message}");
         }
     }
 }
