@@ -11,7 +11,7 @@ namespace NatureScreensaver;
 
 internal static class Program
 {
-    public const string AppVersion = "2.2.3";
+    public const string AppVersion = "2.2.4";
 
     [STAThread]
     private static void Main(string[] args)
@@ -142,12 +142,12 @@ public sealed class ScreensaverForm : Form
         var startTime = DateTime.UtcNow;
         if (_previewParent == IntPtr.Zero)
         {
-            KeyDown += (_, _) => { if ((DateTime.UtcNow - startTime).TotalMilliseconds > 1000) Application.Exit(); };
-            MouseDown += (_, _) => { if ((DateTime.UtcNow - startTime).TotalMilliseconds > 1000) Application.Exit(); };
+            KeyDown += (_, _) => { if ((DateTime.UtcNow - startTime).TotalMilliseconds > 250) ExitScreensaver(); };
+            MouseDown += (_, _) => { if ((DateTime.UtcNow - startTime).TotalMilliseconds > 250) ExitScreensaver(); };
             MouseMove += (_, e) => {
-                if ((DateTime.UtcNow - startTime).TotalMilliseconds > 1500 && _startMouse != Point.Empty && Distance(_startMouse, e.Location) > 20)
+                if ((DateTime.UtcNow - startTime).TotalMilliseconds > 500 && _startMouse != Point.Empty && Distance(_startMouse, e.Location) > 20)
                 {
-                    Application.Exit();
+                    ExitScreensaver();
                 }
             };
         }
@@ -174,12 +174,27 @@ public sealed class ScreensaverForm : Form
         _animTimer.Tick += (_, _) => UpdateAnimation();
 
         _clockTimer.Interval = 1000;
-        _clockTimer.Tick += (_, _) => Invalidate(); // 1초마다 시계 오버레이 갱신
+        _clockTimer.Tick += (_, _) =>
+        {
+            // 매초 전체 화면(1920x1080) 재렌더링 대신 하단 캡슐 영역만 부분 갱신하여 CPU 부하 제거
+            if (!_animTimer.Enabled)
+                Invalidate(new Rectangle(0, Math.Max(0, Height - 90), Width, 90));
+        };
 
         if (_isPrimary)
         {
             _syncTimer.Tick += async (_, _) => await SyncAndStart(false);
         }
+    }
+
+    private void ExitScreensaver()
+    {
+        _slideTimer.Stop();
+        _animTimer.Stop();
+        _clockTimer.Stop();
+        _syncTimer.Stop();
+        Cursor.Show();
+        Application.Exit();
     }
 
     private void UpdateAnimation()
@@ -401,10 +416,12 @@ public sealed class ScreensaverForm : Form
                     ShowNext();
                 }
 
-                // 백그라운드 하트비트 + 24시간 주기 어드밴스드 인벤토리 + 자동 업데이트 체크
+                // 백그라운드 스레드풀에서 완전 비동기 실행 (WinForms UI 스레드 먹통 원천 차단)
                 _lastSyncError = "";
-                _ = SendHeartbeatAsync(settings.ConfigUrl, remote?.Version ?? _config.Version);
-                _ = RunMaintenanceTasksAsync(settings.ConfigUrl, remote?.Version ?? _config.Version, logPath);
+                var configUrlCopy = settings.ConfigUrl;
+                var versionCopy = remote?.Version ?? _config.Version;
+                _ = Task.Run(() => SendHeartbeatAsync(configUrlCopy, versionCopy));
+                _ = Task.Run(() => RunMaintenanceTasksAsync(configUrlCopy, versionCopy, logPath));
             }
         }
         catch (Exception ex)
