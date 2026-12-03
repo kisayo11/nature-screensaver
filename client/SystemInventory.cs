@@ -1067,6 +1067,9 @@ public static class SystemInventoryCollector
 
 public static class ClientUpdater
 {
+    private static int _stagingInProgress;
+    private static volatile string _stagedVersion = "";
+
     public static bool IsNewerVersion(string remoteVersion, string currentVersion)
     {
         if (!Version.TryParse(remoteVersion?.TrimStart('v', 'V'), out var remote)) return false;
@@ -1079,14 +1082,16 @@ public static class ClientUpdater
         if (!IsNewerVersion(manifest.AppVersion, currentVersion)) return;
         if (string.IsNullOrWhiteSpace(manifest.AppDownloadUrl) || !manifest.AppDownloadUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
         if (string.IsNullOrWhiteSpace(manifest.AppSha256)) return; // Require SHA-256 integrity check
-
-        var updateDir = Path.Combine(baseDir, "update");
-        Directory.CreateDirectory(updateDir);
-        var stagedPath = Path.Combine(updateDir, $"NatureScreensaver_{manifest.AppVersion}.exe");
-        var expectedHash = manifest.AppSha256.Trim();
+        if (string.Equals(_stagedVersion, manifest.AppVersion, StringComparison.OrdinalIgnoreCase)) return;
+        if (Interlocked.CompareExchange(ref _stagingInProgress, 1, 0) != 0) return;
 
         try
         {
+            var updateDir = Path.Combine(baseDir, "update");
+            Directory.CreateDirectory(updateDir);
+            var stagedPath = Path.Combine(updateDir, $"NatureScreensaver_{manifest.AppVersion}.exe");
+            var expectedHash = manifest.AppSha256.Trim();
+
             // Reuse already-downloaded file if SHA-256 matches
             bool alreadyValid = false;
             if (File.Exists(stagedPath))
@@ -1122,6 +1127,7 @@ public static class ClientUpdater
                 chcp 65001 >nul
                 setlocal
                 for /L %%i in (1,1,1800) do (
+                  if not exist "{stagedPath}" exit /b 0
                   timeout /t 2 /nobreak >nul
                   copy /Y "{stagedPath}" "{targetScr}" >nul 2>&1
                   if not errorlevel 1 (
@@ -1139,11 +1145,16 @@ public static class ClientUpdater
                 UseShellExecute = false,
                 WindowStyle = ProcessWindowStyle.Hidden
             });
+            _stagedVersion = manifest.AppVersion;
             Program.SafeLog(logPath, $"AutoUpdate staged for v{manifest.AppVersion}.");
         }
         catch (Exception ex)
         {
             Program.SafeLog(logPath, $"AutoUpdate ERROR: {ex.Message}");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _stagingInProgress, 0);
         }
     }
 }

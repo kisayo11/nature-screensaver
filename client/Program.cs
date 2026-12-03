@@ -11,7 +11,7 @@ namespace NatureScreensaver;
 
 internal static class Program
 {
-    public const string AppVersion = "2.2.5";
+    public const string AppVersion = "2.2.6";
     private static readonly object LogLock = new();
 
     public static void SafeLog(string logPath, string message)
@@ -68,7 +68,7 @@ internal static class Program
             var logText = File.Exists(logPath) ? File.ReadAllText(logPath) : "로그 없음";
             if (logText.Length > 400) logText = logText.Substring(logText.Length - 400);
 
-            MessageBox.Show($"[네이처 화면보호기 상태]\n\n● 설정 파일 (settings.json):\n{settingsText}\n\n● 최근 로그:\n{logText}", "네이처 화면보호기 정보");
+            MessageBox.Show($"[네이처 화면보호기 v{AppVersion}]\n\n● 설정 파일 (settings.json):\n{settingsText}\n\n● 최근 로그:\n{logText}", $"네이처 화면보호기 정보 (v{AppVersion})");
             return;
         }
 
@@ -115,9 +115,10 @@ public sealed class ScreensaverForm : Form
     private Config _config = Config.Default();
     private List<SlideItem> _slideItems = [];
     private int _index = -1;
-    private Point _startMouse;
+    private Point? _startMouse;
     private string _lastSyncError = "";
     private static volatile string _weatherText = "";
+    private static bool _exiting;
 
     // 크로스페이드(Cross-Fade) 전환용 이미지 및 알파 값
     private Image? _currentImage;
@@ -159,7 +160,7 @@ public sealed class ScreensaverForm : Form
             KeyDown += (_, _) => { if ((DateTime.UtcNow - startTime).TotalMilliseconds > 250) ExitScreensaver(); };
             MouseDown += (_, _) => { if ((DateTime.UtcNow - startTime).TotalMilliseconds > 250) ExitScreensaver(); };
             MouseMove += (_, e) => {
-                if ((DateTime.UtcNow - startTime).TotalMilliseconds > 500 && _startMouse != Point.Empty && Distance(_startMouse, e.Location) > 20)
+                if ((DateTime.UtcNow - startTime).TotalMilliseconds > 500 && _startMouse.HasValue && Distance(_startMouse.Value, e.Location) > 20)
                 {
                     ExitScreensaver();
                 }
@@ -203,12 +204,15 @@ public sealed class ScreensaverForm : Form
 
     private void ExitScreensaver()
     {
+        if (_exiting) return;
+        _exiting = true;
         _slideTimer.Stop();
         _animTimer.Stop();
         _clockTimer.Stop();
         _syncTimer.Stop();
         Cursor.Show();
         Application.Exit();
+        Environment.Exit(0);
     }
 
     private void UpdateAnimation()
@@ -380,6 +384,13 @@ public sealed class ScreensaverForm : Form
             g.DrawString(parts[i], font, textBrush, curX, textY, sf);
             curX += partSizes[i].Width;
         }
+
+        // 우측 하단 버전 표기 (현장 PC 버전 식별용, 하단 90px 부분 갱신 영역 내 배치)
+        using var verFont = new Font("Malgun Gothic", 9f, FontStyle.Regular);
+        using var verBrush = new SolidBrush(Color.FromArgb(120, 255, 255, 255));
+        var verText = $"v{Program.AppVersion}";
+        var verSize = g.MeasureString(verText, verFont, PointF.Empty, sf);
+        g.DrawString(verText, verFont, verBrush, Width - verSize.Width - 16, Height - verSize.Height - 12, sf);
     }
 
     private async Task SyncAndStart(bool startTimers = true)
@@ -606,6 +617,9 @@ public sealed class ScreensaverForm : Form
     {
         if (_slideItems.Count == 0) RefreshImageList();
         if (_slideItems.Count == 0) return;
+
+        // 슬라이드가 1장뿐이고 이미 표시 중이면 디스크 재로드·크로스페이드 생략
+        if (_slideItems.Count == 1 && _currentImage != null && _index == 0) return;
 
         _index = (_index + 1) % _slideItems.Count;
         var item = _slideItems[_index];
